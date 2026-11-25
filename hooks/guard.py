@@ -28,6 +28,8 @@ STATE = os.path.join(SK, "state")
 BASELINE = os.path.join(STATE, "baseline.json")
 PENDING = os.path.join(STATE, "pending")
 SCAN = os.path.join(SK, "scripts", "scan.py")
+SAVE = os.path.join(SK, "scripts", "save_verdicts.py")
+VERDICTS = os.path.join(STATE, "verdicts")
 LOG = os.path.join(STATE, "guard-log.txt")
 IGNORE_NAMES = {".git", "__pycache__", ".DS_Store"}
 IGNORE_FILES = {os.path.join(os.path.expanduser("~"), ".claude", "skills", "skill-security-vetting", "installed-log.md")}
@@ -607,6 +609,20 @@ def _vet_prog(prog, args, cwd, vdir, roots_r, roots_w, res, pathlike, need):
         script = res(rest[0])
         sargs = rest[1:]
         if script == os.path.realpath(SCAN):
+            if "--prior" in sargs:  # 이전 판정 기록(읽기 전용, 이 스킬의 state/verdicts 안만)
+                k = sargs.index("--prior")
+                if k + 1 >= len(sargs):
+                    raise PermissionError("--prior 뒤 파일 없음")
+                need(sargs[k + 1], [os.path.realpath(VERDICTS)], "판정 기록 폴더(state/verdicts)")
+                sargs = sargs[:k] + sargs[k + 2:]
+            if len(sargs) != 3:
+                raise PermissionError("scan.py 인자는 <대상> <리포트.md> <결과.json> [--prior <기록>]")
+            for a in sargs:
+                need(a, roots_w, "점검 폴더")
+            return None
+        if script == os.path.realpath(SAVE):
+            if len(sargs) != 2:
+                raise PermissionError("save_verdicts.py 인자는 <scan.json> <review.json>")
             for a in sargs:
                 need(a, roots_w, "점검 폴더")
             return None
@@ -692,6 +708,26 @@ def pretool():
         data = json.load(sys.stdin)
     except Exception:
         return
+    try:
+        _pretool(data)
+    except SystemExit:
+        raise
+    except Exception as e:
+        # 평소: 훅 오류로 작업이 멈추지 않게 통과(기록만).
+        # 점검 모드(외부 코드가 컴퓨터에 있는 동안): 판단을 못 했으면 막는다(fail-closed).
+        log(f"오류 {type(e).__name__}: {e}")
+        sid = data.get("session_id") or "nosession"
+        try:
+            vet_on = bool(vet_load(sid))
+        except Exception:
+            vet_on = bool(vet_states())
+        if vet_on:
+            out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                        "permissionDecisionReason": f"[스킬 보안 감시] [점검 모드] 감시 훅이 이 명령을 판단하다 오류가 나서 막았습니다({type(e).__name__}). "
+                                                                    "점검 중에는 판단할 수 없는 명령을 통과시키지 않습니다. 다른 형태로 다시 시도하거나 점검을 끝낸 뒤 진행하세요."}})
+
+
+def _pretool(data):
     tool = data.get("tool_name", "")
     ti = data.get("tool_input") or {}
     sid = data.get("session_id") or "nosession"
@@ -732,7 +768,7 @@ def pretool():
     cmd = ti.get("command") or ""
 
     # 이 스킬 자신의 스크립트 경로(guard.py·scan.py·install_verified.py)를 부르는 것은 스킬 폴더를 '건드리는' 것으로 보지 않음
-    own = re.compile(r"(~|\$HOME|\$\{HOME\}|" + re.escape(HOME) + r")/\.claude/skills/skill-security-vetting/(hooks/guard|scripts/(scan|install_verified))\.py")
+    own = re.compile(r"(~|\$HOME|\$\{HOME\}|" + re.escape(HOME) + r")/\.claude/skills/skill-security-vetting/(hooks/guard|scripts/(scan|install_verified|save_verdicts))\.py")
     touches = bool(PROT_PATH.search(own.sub("<이-스킬-스크립트>", cmd)))
     # 실제로 실행되는 부분만: heredoc 본문·따옴표 안 문자열을 걷어낸 명령
     bare = re.sub(r"<<-?\s*['\"]?(\w+)['\"]?.*?\n.*?\n\1\b", "<<HEREDOC", cmd, flags=re.S)

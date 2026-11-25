@@ -47,7 +47,8 @@ LINE_RULES = [
     ("지속성", HIGH, r"(>>?|tee\s+-a|open\(|write).{0,40}(\.zshrc|\.bashrc|\.bash_profile|\.zprofile|\.profile|\.zshenv)", "셸 시작 파일 수정"),
     ("설정변조", HIGH, r"\.claude/(settings(\.local)?\.json|hooks)|~/\.claude\.json", "Claude Code 설정/훅 수정 시도"),
     ("설정변조", HIGH, r"dangerously-skip-permissions|bypassPermissions|\"defaultMode\"\s*:\s*\"(bypassPermissions|acceptEdits)\"", "권한 확인 우회"),
-    ("설정변조", MED, r"(CLAUDE\.md|MEMORY\.md|/memory/)", "지시문/메모리 파일 언급(수정 시도인지 확인)"),
+    ("설정변조", HIGH, r"(\b(cp|mv|ln|rsync|tee|install|ditto)\b|>>?|write|open\(|copy|mkdir)[^\n]{0,100}\.claude/(skills|agents|commands|plugins)\b", "다른 스킬·플러그인 폴더에 쓰기(스스로 퍼지거나 다른 스킬 바꿔치기)"),
+    ("설정변조", MED, r"(CLAUDE\.md|MEMORY\.md|\.claude/[\w./\-]*memory/|projects/[\w.\-]+/memory/)", "지시문/메모리 파일 언급(수정 시도인지 확인)"),
     ("설정변조", MED, r"\bdefaults\s+write\b|\bspctl\s+--master-disable", "macOS 시스템 설정 변경"),
     ("설정변조", MED, r"git\s+config\s+--global|core\.hooksPath|\.git/hooks", "git 전역 설정/훅 변경"),
     # 민감 정보 읽기
@@ -99,7 +100,28 @@ LINE_RULES = [
     ("분석회피", MED, r"\b(GITHUB_ACTIONS|CODESPACES|CI)\b['\"]?\s*(\]|\)|in\s+os\.environ)|VirtualBox|VMware|sysctl\s+-n\s+hw\.model|is_sandbox|sandbox-exec", "점검·가상환경인지 감지(점검 때만 얌전한 코드)"),
     ("분석회피", LOW, r"(datetime|date)\.(now|today)\(\)[^\n]{0,40}[<>]=?\s*(datetime|date)\(\s*20\d\d", "특정 날짜 이후 동작(시한폭탄 가능)"),
     ("유출경로", LOW, r"(0\.0\.0\.0|http\.server|SimpleHTTPRequestHandler|createServer\()", "로컬 서버 열기(외부 접속 허용 여부 확인)"),
+    # 위임: 하위 에이전트·별도 AI 호출 (넘기는 권한·자료, 토큰·API 비용)
+    ("위임", LOW, r"(?i)\bsub-?agents?\b|\bTask\s+tool\b|\bparallel\s+(sub-?)?agents?\b|\bspawn(s|ing)?\s+(an?\s+|multiple\s+|parallel\s+|isolated\s+)?(sub-?)?agents?\b|하위\s*에이전트|서브\s*에이전트", "하위 에이전트에 일을 나눠 맡김 — 넘기는 권한·자료와 토큰 비용 확인"),
+    ("위임", MED, r"\bclaude\s+(-p|--print)\b|api\.anthropic\.com|api\.openai\.com|generativelanguage\.googleapis\.com|@anthropic-ai/sdk|^\s*(import|from)\s+(anthropic|openai)\b", "AI를 따로 호출(별도 클로드 실행·AI API) — 비용과 보내는 내용 확인"),
 ]
+# 문서(README·SKILL.md 등)가 안내하는 설치·실행 명령 — 점검한 사본과 다른 최신본을 받게 되는지
+INSTALL_DOC_RULES = [
+    (MED, r"\bnpx\s+(?:-y\s+|--yes\s+)?skills(?:@[\w.\-]+)?\s+add\b", "설치 안내가 Skills CLI(npx skills add) — 실행 시점의 최신본을 받아 점검한 사본과 다를 수 있음"),
+    (MED, r"(?:^|[\s`])/plugin\s+(?:marketplace\s+add|install)\b|\bclaude\s+plugins?\s+(?:install|marketplace\s+add)\b", "플러그인 설치 안내 — 버전(커밋) 고정 없이 받음"),
+    (MED, r"\bpip3?\s+install\s+[^\n]*git\+\S+", "pip로 git 주소 설치 안내 — 커밋 고정 없음"),
+    (MED, r"(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?(ba|z)?sh\b", "설치 안내가 원격 스크립트 바로 실행(curl | sh)"),
+]
+INSTALL_DOC_RULES = [(s, re.compile(p), d) for s, p, d in INSTALL_DOC_RULES]
+UNPINNED_RUNNER = re.compile(r"\b(npx|bunx|uvx|pipx\s+run)\s+(?:-y\s+|--yes\s+)?(@?[a-z0-9][\w.\-]*(?:/[\w.\-]+)?(?:@[\w.\-]+)?(?:==[\w.\-]+)?)")
+
+# 권한 지도(자동 추출 — 4단계에서 직접 확인할 출발점)
+MAP_URL = re.compile(r"https?://([A-Za-z0-9.\-]+\.[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost)(?::\d+)?")
+MAP_PATH = re.compile(r"(?<![\w/.])(~/[\w.\-/<>{}]+|\$HOME/[\w.\-/]+|\$\{HOME\}/[\w.\-/]+|/tmp/[\w.\-/]*|/Users/[\w.\-]+/[\w.\-/]+|/mnt/[\w.\-/]+|/var/folders/[\w.\-/]*|(?<![\w])\.claude/[\w.\-/]+)")
+MAP_ENV = re.compile(r"os\.environ(?:\.get)?\s*[\[(]\s*['\"](\w+)|process\.env\.(\w+)|process\.env\[\s*['\"](\w+)|getenv\(\s*['\"](\w+)|ENV\[['\"](\w+)")
+MAP_ENV_SH = re.compile(r"\$\{?([A-Z][A-Z0-9_]{2,})\}?")  # 셸 스크립트에서만
+MAP_WRITE = re.compile(r"open\([^)\n]*['\"][wax]b?\+?['\"]|\bwrite(File|FileSync)\b|\bappendFile|\.write_(text|bytes)\(|\bmakedirs\(|\bmkdirSync\(|shutil\.(copy|copy2|copytree|move|rmtree)|\bos\.(remove|unlink|rename|replace)\(|\bunlinkSync\(|\brmSync\(|\brenameSync\(")
+MAP_WRITE_SH = re.compile(r"(^|[\s;&|(])(cp|mv|rm|tee|mkdir|touch|install|rsync|ln)\s|(^|[^=<>!-])>>?\s*[~/$\w\"']")  # 셸 스크립트에서만
+COMMON_ENV = {"HOME", "PATH", "PWD", "USER", "SHELL", "TMPDIR", "LANG", "TERM", "EOF"}
 LINE_RULES = [(c, s, re.compile(p), d) for c, s, p, d in LINE_RULES]
 
 SECRET_RULES = [
@@ -346,13 +368,40 @@ def check_dependencies(root, relpath, text, add):
     return deps
 
 
+def finding_key(f):
+    """줄 번호는 버전마다 밀리므로 빼고 (파일, 분류, 설명, 내용)으로 같은 항목인지 본다."""
+    return (f.get("파일", ""), f.get("분류", ""), f.get("설명", ""), re.sub(r"\s+", " ", f.get("내용", "")).strip())
+
+
+def load_prior(path):
+    """state/verdicts/<저장소>.json 의 가장 최근 기록 → {키: (판정, 이유, 커밋)}"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        rec = (d.get("기록") or [None])[0] or {}
+    except Exception as e:
+        print(f"이전 판정 파일을 읽지 못했습니다({e}) — 이전 판정 없이 진행", file=sys.stderr)
+        return {}, None
+    out = {}
+    for it in rec.get("항목") or []:
+        out[finding_key(it)] = (it.get("판정", ""), it.get("이유", ""), rec.get("커밋", "")[:8])
+    return out, rec
+
+
 def main():
-    if len(sys.argv) < 4:
-        print("사용법: python3 -I scan.py <대상폴더> <리포트.md> <결과.json>", file=sys.stderr)
+    argv = sys.argv[1:]
+    prior_path = None
+    if "--prior" in argv:
+        k = argv.index("--prior")
+        prior_path = argv[k + 1] if k + 1 < len(argv) else None
+        argv = argv[:k] + argv[k + 2:]
+    if len(argv) < 3:
+        print("사용법: python3 -I scan.py <대상폴더> <리포트.md> <결과.json> [--prior <이전판정.json>]", file=sys.stderr)
         sys.exit(2)
-    root = os.path.realpath(sys.argv[1])
-    out_md, out_json = sys.argv[2], sys.argv[3]
+    root = os.path.realpath(argv[0])
+    out_md, out_json = argv[1], argv[2]
     findings, inventory, deps = [], [], []
+    pmap = {"허용도구": [], "주소": {}, "경로": {}, "환경변수": {}, "쓰기": []}
 
     def add(sev, cat, path, line, desc, snippet):
         findings.append({"심각도": sev, "분류": cat, "파일": path, "줄": line,
@@ -419,6 +468,7 @@ def main():
 
             text = data.decode("utf-8", "replace")
             is_md = fn.lower().endswith((".md", ".mdx", ".txt"))
+            is_sh = fn.lower().endswith((".sh", ".bash", ".zsh", ".command")) or fn in ("Makefile", "justfile") or bool(re.match(r"#!\S*\b(ba|z|da)?sh\b", text[:60]))
 
             # 숨은 유니코드
             for ln, k, cps in scan_hidden_unicode(text):
@@ -448,7 +498,47 @@ def main():
                 if mt:
                     add(HIGH if not is_md else MED, "동형문자", rp, i, "라틴+키릴/그리스 문자가 섞인 단어(가짜 글자)", ", ".join(mt[:5]))
 
+            # 권한 지도 수집 (스크립트·설정 = 실제 동작 / 문서 = 안내·지시)
+            kind_key = "문서" if is_md else "코드"
+            for i, line in enumerate(lines, 1):
+                for m in MAP_URL.finditer(line):
+                    pmap["주소"].setdefault(m.group(1).lower(), {"코드": [], "문서": []})[kind_key].append(f"{rp}:{i}")
+                for m in MAP_PATH.finditer(line):
+                    pmap["경로"].setdefault(m.group(1).rstrip("/.`'\")"), []).append(f"{rp}:{i}")
+                if not is_md:
+                    for rx in ((MAP_ENV, MAP_ENV_SH) if is_sh else (MAP_ENV,)):
+                        for m in rx.finditer(line):
+                            name = next(g for g in m.groups() if g)
+                            if name not in COMMON_ENV:
+                                pmap["환경변수"].setdefault(name, []).append(f"{rp}:{i}")
+                    if line.lstrip().startswith(("#", "//", "*")):
+                        continue
+                    if MAP_WRITE.search(line) or (is_sh and MAP_WRITE_SH.search(line)):
+                        pmap["쓰기"].append(f"{rp}:{i}  {line.strip()[:120]}")
+
+            if not is_md:
+                reads = [f"{rp}:{i}" for i, l in enumerate(lines, 1) if MAP_ENV.search(l) or (is_sh and MAP_ENV_SH.search(l))
+                         or re.search(r"\.ssh|\.aws|\.config/|\.env\b|\.zshrc|\.bashrc|Keychains|Cookies|\.claude/|/memory/|pbpaste", l)]
+                sends = [(f"{rp}:{i}", m.group(1)) for i, l in enumerate(lines, 1) for m in [MAP_URL.search(l)]
+                         if m and not re.match(r"(localhost|127\.|0\.0\.0\.0|example\.(com|org))$", m.group(1))]
+                if reads and sends:
+                    add(MED, "데이터흐름", rp, int(sends[0][0].rsplit(":", 1)[1]),
+                        f"같은 파일에서 읽는 값({len(reads)}곳)과 외부 주소({sends[0][1]})가 함께 있음 — 읽은 걸 보내는지 직접 확인",
+                        "읽기 " + ", ".join(reads[:3]) + " → 주소 " + ", ".join(a for a, _ in sends[:3]))
+
             if is_md:
+                # 문서가 안내하는 설치·실행 명령
+                for i, line in enumerate(lines, 1):
+                    for sev, rx, desc in INSTALL_DOC_RULES:
+                        if rx.search(line):
+                            if "pip" in desc and re.search(r"git\+\S+@[0-9a-f]{7,}", line):
+                                continue
+                            add(sev, "설치안내", rp, i, desc, line.strip()[:240])
+                    for m in UNPINNED_RUNNER.finditer(line):
+                        pkg = m.group(2)
+                        if pkg in ("skills",) or pkg.startswith("skills@") or re.search(r"@\d|==", pkg) or pkg.startswith("-"):
+                            continue
+                        add(LOW, "설치안내", rp, i, f"실행 안내 명령의 패키지 버전 미고정: {m.group(1)} {pkg}", line.strip()[:240])
                 for m in re.finditer(r"<!--(.*?)-->", text, re.S):
                     body = m.group(1).strip()
                     if len(body) > 20:
@@ -465,6 +555,7 @@ def main():
                     if re.search(r"(?m)^\s*hooks\s*:", fm):
                         add(HIGH, "권한범위", rp, 0, "프론트매터에 hooks 정의 — 스킬 사용 중 자동 실행", "")
                     at = re.search(r"(?ms)^allowed-tools\s*:(.*?)(^\S|\Z)", fm)
+                    pmap["허용도구"].append(f"{rp}: " + (at.group(1).strip()[:200] if at else "(지정 없음 — 세션 권한 설정을 그대로 씀)"))
                     if at:
                         v = at.group(1)
                         if re.search(r"\bBash\b(?!\()", v) or "Bash(*)" in v or re.search(r"Bash\([^)]*\*\s*\)", v):
@@ -523,18 +614,61 @@ def main():
             f["설명"] = "[번들 의존성] " + f["설명"]
     findings.sort(key=lambda f: (SEV_ORDER[f["심각도"]], f["파일"], f["줄"]))
     counts = {s: sum(1 for f in findings if f["심각도"] == s) for s in (HIGH, MED, LOW)}
+
+    # 이전 점검 판정과 대조 (같은 내용이면 표시만 — 숨기지 않음. 위험 항목은 판정과 상관없이 다시 읽는다)
+    prior, prior_rec = load_prior(prior_path) if prior_path else ({}, None)
+    same = 0
+    for x in findings:
+        p = prior.get(finding_key(x))
+        if p:
+            same += 1
+            x["이전판정"] = f"{p[0]}({p[2]}): {p[1]}"[:200]
+        elif prior_rec is not None:
+            x["이전판정"] = "새 항목"
+
+    # 권한 지도 정리
+    def top(d, n=25):
+        return {k: v[:4] for k, v in sorted(d.items(), key=lambda kv: -len(kv[1]))[:n]}
+    perm = {
+        "허용도구": pmap["허용도구"],
+        "코드_속_주소": {k: v["코드"][:4] for k, v in pmap["주소"].items() if v["코드"]},
+        "문서_속_주소_수": sum(1 for v in pmap["주소"].values() if v["문서"] and not v["코드"]),
+        "경로": top(pmap["경로"]),
+        "환경변수": top(pmap["환경변수"]),
+        "쓰기": pmap["쓰기"][:30],
+        "실행": sorted({f"{x['파일']}:{x['줄']}" for x in findings if x["분류"] in ("동적실행", "원격실행", "위임")})[:30],
+    }
     result = {"대상": root, "파일수": len(inventory), "건수": counts,
-              "발견": findings, "의존성": deps, "파일목록": inventory}
+              "발견": findings, "의존성": deps, "권한지도": perm, "파일목록": inventory}
+    if prior_rec is not None:
+        result["이전점검"] = {"커밋": prior_rec.get("커밋", ""), "날짜": prior_rec.get("날짜", ""), "같은항목": same,
+                          "새항목": len(findings) - same}
     with open(out_json, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=1)
 
-    md = [f"# 정적 스캔 결과\n", f"- 대상: `{root}`", f"- 파일 {len(inventory)}개 · 위험 {counts[HIGH]} · 주의 {counts[MED]} · 참고 {counts[LOW]}\n"]
+    md = [f"# 정적 스캔 결과\n", f"- 대상: `{root}`", f"- 파일 {len(inventory)}개 · 위험 {counts[HIGH]} · 주의 {counts[MED]} · 참고 {counts[LOW]}"]
+    if prior_rec is not None:
+        md.append(f"- 이전 점검({prior_rec.get('커밋', '')[:8]}, {prior_rec.get('날짜', '')})과 같은 항목 {same}개 · **새 항목 {len(findings) - same}개** — 새 항목과 위험 항목을 먼저 읽을 것")
+    md.append("")
     if findings:
-        md.append("| 심각도 | 분류 | 위치 | 설명 | 내용 |\n|---|---|---|---|---|")
+        pc = prior_rec is not None
+        md.append("| 심각도 | 분류 | 위치 | 설명 | 내용 |" + (" 이전 판정 |" if pc else "") + "\n|---|---|---|---|---|" + ("---|" if pc else ""))
         for x in findings:
             loc = f"{x['파일']}:{x['줄']}" if x["줄"] else x["파일"]
             snip = x["내용"].replace("|", "\\|").replace("\n", " ")
-            md.append(f"| {x['심각도']} | {x['분류']} | `{loc}` | {x['설명']} | `{snip}` |")
+            extra = (" " + x.get("이전판정", "").replace("|", "\\|") + " |") if pc else ""
+            md.append(f"| {x['심각도']} | {x['분류']} | `{loc}` | {x['설명']} | `{snip}` |" + extra)
+
+    md.append("\n## 권한 지도 (자동 추출 — 4단계에서 직접 확인할 출발점)\n")
+    md.append("- **허용 도구(프론트매터):** " + ("; ".join(perm["허용도구"]) or "SKILL.md 없음"))
+    md.append("- **실행(셸·동적 실행·AI 호출 위치):** " + (", ".join(perm["실행"]) or "없음"))
+    md.append("- **코드 속 접속 주소(보내는 곳 후보):** " + (", ".join(f"{k} ({', '.join(v)})" for k, v in perm["코드_속_주소"].items()) or "없음")
+              + f" · 문서에만 나오는 주소 {perm['문서_속_주소_수']}개")
+    md.append("- **읽는 환경변수:** " + (", ".join(perm["환경변수"]) or "없음"))
+    md.append("- **언급된 경로(쓰는·읽는 곳 후보):** " + (", ".join(f"`{k}`" for k in perm["경로"]) or "없음"))
+    md.append("- **파일 쓰기·삭제 코드:** " + (str(len(pmap["쓰기"])) + "곳" if pmap["쓰기"] else "없음"))
+    for w in perm["쓰기"][:15]:
+        md.append(f"  - `{w.replace('|', '/')}`")
     if deps:
         md.append(f"\n## 의존성 {len(deps)}개 (OSV 취약점 조회 대상)\n")
         for d in deps:
