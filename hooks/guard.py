@@ -3,6 +3,7 @@
 skill-security-vetting 자동 감시 훅.
 
   guard.py pretool        PreToolUse 훅(stdin JSON). 스킬·플러그인·설정 폴더 쓰기 감시 + 위험 명령 확인 요청
+  guard.py prompt         UserPromptSubmit 훅. 외부 링크+설치 요청이면 점검 절차부터 하라고 안내(그 외 출력 없음)
   guard.py session        SessionStart 훅. 스킬·플러그인·훅·MCP 설정이 기준선과 달라졌는지 검사
   guard.py baseline-init  현재 상태를 기준선으로 저장(처음 1회, 사용자 승인 후)
   guard.py accept <키|all> 변경을 확인·승인한 뒤 기준선 갱신 (Claude가 실행하면 항상 승인창이 뜸)
@@ -154,6 +155,10 @@ RUNTIME = [
     (r"xattr\s+-[a-z]*d\s+com\.apple\.quarantine|spctl\s+--master-disable", "macOS 보안 검사 해제"),
     (r"osascript[^\n]*(keystroke|System Events)|\bscreencapture\b|tccutil|TCC\.db", "화면·키 입력·개인정보 보호 설정 접근"),
     (r"skill-security-vetting/hooks/guard\.py\s+(accept|baseline-init)", "감시 기준선 변경(승인 필요)"),
+    # 모든 저장소에 영향을 주는 git 전역 설정 중 '명령을 실행시키거나 보호를 끄는' 키 (claude-security 플러그인 훅 참고, 2026-11-26)
+    (r"\bgit(\s+-[cC]\s+\S+)*\s+config\s+(--global|--system)\s+(?!(--get|--get-all|--get-regexp|--list|-l|--show-origin|--unset|--unset-all)\b)[^\n;&|]*?"
+     r"\b(core\.(hooksPath|fsmonitor|sshCommand|pager|editor|askPass)|credential\.helper|safe\.directory|url\.\S*\.insteadOf|includeIf?\.|alias\.|filter\.\S+\.(clean|smudge|process)|diff\.\S+\.textconv|init\.templateDir|protocol\.\S*allow)"
+     r"|(>>?|tee\s+(-a\s+)?)\s*(~|\$HOME|" + re.escape(HOME) + r")/\.gitconfig\b", "git 전역 설정으로 명령 실행·보호 해제"),
 ]
 RUNTIME = [(re.compile(p), d) for p, d in RUNTIME]
 
@@ -189,6 +194,7 @@ DENY_DESCS = {
     "외부 수집·업로드 주소로 전송",
     "리버스 셸",
     "권한 확인 우회",
+    "git 전역 설정으로 명령 실행·보호 해제",
 }
 BASELINE_CHANGE = re.compile(r"skill-security-vetting/hooks/guard\.py\s+(accept|baseline-init)")
 
@@ -203,11 +209,9 @@ EXEMPT_WRITE = {
 
 SESS_STATE = os.path.join(STATE, "sessions")
 PAUSE_WINDOW = 10 * 60  # 세션 시작 뒤 이 시간 안에만 '이 세션 끄기' 가능 (나중에 속은 Claude가 몰래 끄는 것 방지)
-ASK_KEEP = ("[스킬 보안 감시] 이 세션을 시작했습니다. 사용자의 첫 요청을 처리하기 전에 AskUserQuestion으로 한 번만 물어보세요: "
-            "\"이 세션에서 보안 스킬(위험 명령 실시간 차단·외부 코드 점검 모드)을 유지할까요?\" "
-            "선택지 ① 유지 (권장) — 그대로 진행 ② 이 세션만 끄기 — 이 세션 동안 보안 스킬이 개입하지 않음(다음 세션에서 다시 물어봄). "
-            "② 를 고르면 바로 `python3 -I ~/.claude/skills/skill-security-vetting/hooks/guard.py pause` 를 실행하세요(세션 시작 10분 안에만 됨). "
-            "답을 받을 수 없는 환경(백그라운드 실행 등)이면 묻지 말고 유지합니다.")
+ASK_KEEP = ("[스킬 보안 감시] 첫 요청 처리 전에 AskUserQuestion으로 한 번 물으세요: \"이 세션에서 보안 스킬(위험 명령 차단·외부 코드 점검 모드)을 유지할까요?\" "
+            "① 유지 (권장) ② 이 세션만 끄기(다음 세션에 다시 물음). ②면 `python3 -I ~/.claude/skills/skill-security-vetting/hooks/guard.py pause`만 단독 실행(시작 10분 안). "
+            "답을 받을 수 없는 환경이면 묻지 말고 유지.")
 
 
 def _sess_file(sid):
@@ -903,7 +907,7 @@ def _pretool(data):
             continue
         if i == 0:
             hit = downloaded_code_runs(nohd)
-        elif desc == "권한 확인 우회":
+        elif desc in ("권한 확인 우회", "git 전역 설정으로 명령 실행·보호 해제"):
             hit = rx.search(bare)  # 설정 파일을 grep하는 것처럼 따옴표 안 글자는 제외
         else:
             hit = rx.search(nohd)
@@ -1147,7 +1151,38 @@ def session():
     log("session changes: " + "; ".join(f"{k}:{key}" for k, key, *_ in changes))
     out({"systemMessage": msg,
          "hookSpecificOutput": {"hookEventName": "SessionStart",
-                                "additionalContext": msg + "\n\n사용자에게 이 목록을 먼저 알리고, 바뀐 항목은 skill-security-vetting 4단계(직접 읽기)로 확인한 뒤 사용자가 승인하면 `python3 -I ~/.claude/skills/skill-security-vetting/hooks/guard.py accept <키>`로 기준선을 갱신하세요. 확인 전에는 해당 스킬·플러그인을 쓰지 마세요." + ("\n\n" + ask if ask else "")}})
+                                "additionalContext": msg + "\n\n목록을 사용자에게 먼저 알리고, skill-security-vetting의 references/4-read.md 기준으로 바뀐 파일을 직접 읽은 뒤 승인받으면 `guard.py accept <키>`. 확인 전엔 해당 스킬·플러그인 사용 금지." + ("\n\n" + ask if ask else "")}})
+
+
+# ------------------------------------------------------------------ UserPromptSubmit (요청 단계)
+# 외부 링크·설치 명령 + 설치 의도가 같이 있는 메시지에만 짧은 지시를 넣는다. 해당 없으면 출력 없음(토큰 0).
+PROMPT_SRC = re.compile(
+    r"github\.com/|gitlab\.com/|bitbucket\.org/|git@[\w.-]+:|\.zip\b|smithery\.ai|skills\.sh|glama\.ai/mcp|"
+    r"\bnpx\s+[^\s]*skills?\b|/plugin\s+(install|marketplace)|\bclaude\s+(plugins?|mcp)\s+(install|add|marketplace)|"
+    r"\b(npx|uvx|pipx)\s+(-y\s+|--yes\s+)?[^\s]*mcp", re.I)
+PROMPT_INTENT = re.compile(r"설치|깔아|깔고|깔까|깔면|깔래|넣어\s*줘|추가해|받아\s*(줘|와)|포크|클론|연동해|붙여\s*줘|써도\s*(돼|되)|안전|"
+                           r"\b(install|add|fork|clone|set\s*up|enable)\b", re.I)
+PROMPT_MSG = ("[스킬 보안 감시] 외부 스킬·플러그인·MCP 설치 요청으로 보입니다. 설치 명령을 바로 실행하지 말고 skill-security-vetting 절차"
+              "(SKILL.md → references/1-3-source-isolate-scan.md)로 먼저 점검하고 결과를 보고한 뒤 승인받아 설치하세요. 설치 요청이 아니면 무시.")
+
+
+def prompt_hook():
+    try:
+        data = json.load(sys.stdin)
+    except Exception:
+        return
+    try:
+        sess = sess_load(data.get("session_id") or "nosession")
+        if sess and sess.get("paused"):
+            return
+        text = str(data.get("prompt") or "")[:20000]
+        if PROMPT_SRC.search(text) and PROMPT_INTENT.search(text):
+            log("prompt: 설치 요청 감지 → 점검 절차 안내")
+            out({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": PROMPT_MSG}})
+    except SystemExit:
+        raise
+    except Exception as e:
+        log(f"prompt 오류 {type(e).__name__}: {e}")
 
 
 def cmd_baseline_init(cwds):
@@ -1201,6 +1236,8 @@ if __name__ == "__main__":
         pretool()
     elif a[0] == "session":
         session()
+    elif a[0] == "prompt":
+        prompt_hook()
     elif a[0] == "baseline-init":
         cmd_baseline_init([os.path.realpath(x) for x in a[1:]])
     elif a[0] == "accept":
