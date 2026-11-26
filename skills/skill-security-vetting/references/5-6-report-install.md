@@ -1,6 +1,6 @@
 # 5~6단계 — 보고 · 판정 기록 · 설치
 
-`SK=~/.claude/skills/skill-security-vetting` · 원칙과 순서는 `SKILL.md`. 이 파일은 해당 단계에서만 읽는다.
+`<SK>` = 이 스킬 폴더의 실제 경로(`SKILL.md` 첫머리 참고, 변수로 쓰지 말 것) · 원칙과 순서는 `SKILL.md`. 이 파일은 해당 단계에서만 읽는다.
 
 ## 5단계 — 보고
 
@@ -33,7 +33,7 @@
 
 **판정 기록 (설치하든 안 하든, 받은 코드를 지우기 전에):** 4단계 판정을 점검 폴더 안 `<V>/review.json`에 쓰고(Write 도구) 저장한다. 다음 업데이트 점검 때 `--prior`로 새 항목만 골라 볼 수 있다.
 ```bash
-python3 -I ~/.claude/skills/skill-security-vetting/scripts/save_verdicts.py <V>/scan.json <V>/review.json
+python3 -I <SK>/scripts/save_verdicts.py <V>/scan.json <V>/review.json
 ```
 - review.json 형식은 스크립트 첫머리 설명 참고(저장소·커밋·대상·최종판정·항목별 판정/이유/확인할 것).
 - '위험' 항목을 판정 없이 두거나, '확인 필요'에 확인할 것을 안 적으면 저장이 거부된다.
@@ -44,13 +44,13 @@ python3 -I ~/.claude/skills/skill-security-vetting/scripts/save_verdicts.py <V>/
 ## 6단계 — 설치 (승인 후에만)
 
 ```bash
-python3 -I ~/.claude/skills/skill-security-vetting/scripts/install_verified.py <V>/src/<스킬폴더> <V>/scan.json ~/.claude/skills/<이름>
+python3 -I <SK>/scripts/install_verified.py <V>/src/<스킬폴더> <V>/scan.json ~/.claude/skills/<이름>
 ```
 - 이 명령은 **승인창이 한 번 뜬다**(설치하면서 감시 기준선에도 등록되므로, 속은 Claude가 몰래 설치하는 것 방지). 설치가 끝나면 점검 모드가 자동으로 꺼진다.
-- 설치하지 않기로 했으면: `python3 -I ~/.claude/skills/skill-security-vetting/hooks/guard.py vet-end <V> --discard` (받은 코드 삭제 + 점검 모드 끔, 승인창 없음).
+- 설치하지 않기로 했으면: `python3 -I <SK>/hooks/guard.py vet-end <V> --discard` (받은 코드 삭제 + 점검 모드 끔, 승인창 없음).
 - 스캔은 **설치할 폴더 자체**를 대상으로 돌린 JSON이어야 한다(하위 폴더 스킬이면 그 폴더로 3단계를 다시 실행).
 - 해시가 하나라도 다르거나 새 파일이 생기면 중단된다. 설치 위치가 이미 있으면 덮어쓰지 않는다(교체는 사용자 승인 후 기존 폴더를 백업하고 진행).
 - 실행 권한은 전부 빠진다. 스크립트는 `python3 스크립트` 식으로 실행되니 대개 문제없음.
 - 의존성 설치(`pip install` 등)가 필요하면 별도로 승인받고, 가능하면 가상환경에서.
-- 설치 기록: 저장소·SHA·날짜·판정을 `~/.claude/skills/skill-security-vetting/installed-log.md`에 한 줄 추가. **업데이트할 때는 새 SHA로 이 절차를 처음부터** 다시 하고, 이전 SHA와 `git diff`로 바뀐 부분을 집중해서 본다. 3단계는 `--prior`로 돌려 새 항목부터 읽는다.
+- 설치 기록: 저장소·SHA·날짜·판정을 설치 기록 파일(`guard.py where`의 '설치 기록')에 한 줄 추가. **업데이트할 때는 새 SHA로 이 절차를 처음부터** 다시 하고, 이전 SHA와 `git diff`로 바뀐 부분을 집중해서 본다. 3단계는 `--prior`로 돌려 새 항목부터 읽는다.
 - 설치한 뒤 필요 없는 파일(테스트 코드 등)을 지우려면: 지울 목록과 스킬이 그 파일을 참조하는지를 먼저 보여 주고 승인받은 뒤 지우고, `guard.py accept skill:<이름>`으로 기준선을 갱신한다(승인창).

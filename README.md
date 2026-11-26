@@ -14,28 +14,40 @@
 ## 설치
 요구 사항: macOS 또는 Linux, `python3` 3.8+(표준 라이브러리만), `git`, `gh`(GitHub CLI, 출처 조회용). 유료 도구·API는 쓰지 않습니다.
 
-1. 임시 폴더에 받아 내용을 확인한 뒤 `~/.claude/skills/skill-security-vetting/`로 복사합니다. (이 스킬의 감시 훅은 스킬 폴더에 바로 `git clone`하는 것을 막기 때문에, 업데이트할 때도 같은 방식으로 합니다)
-   ```bash
-   git clone https://github.com/sunny1234303-cmd/aha-skill-skill-security-vetting.git /tmp/skill-security-vetting
-   mkdir -p ~/.claude/skills/skill-security-vetting
-   cp -R /tmp/skill-security-vetting/SKILL.md /tmp/skill-security-vetting/hooks /tmp/skill-security-vetting/scripts /tmp/skill-security-vetting/installed-log.md ~/.claude/skills/skill-security-vetting/
-   ```
-2. 감시 훅 등록과 기준선 만들기는 `references/setup-and-hooks.md`의 **"처음 설치할 때 (1회)"** 절을 따라 하세요. (`~/.claude/settings.json`의 `hooks`에 세 항목 추가 → `guard.py baseline-init` 실행)
+### 방법 A — 플러그인 (권장)
+Claude Code 채팅창에 두 줄을 입력하세요. 스킬과 감시 훅 3개가 한 번에 등록돼요(`settings.json`을 손댈 필요 없음).
+```
+/plugin marketplace add sunny1234303-cmd/aha-skill-skill-security-vetting
+/plugin install skill-security-vetting@aha-skill-security
+```
+1. Claude Code를 다시 시작하면 첫 세션에 "기준선이 없습니다" 알림이 떠요. 지금 설치된 스킬·플러그인이 정상인지 확인하고, 알림에 나온 `baseline-init` 명령을 한 번 실행하세요.
+2. 기록(기준선·판정·설치 기록)은 `~/.claude/skill-security-vetting-state/`에 쌓여요. 플러그인을 업데이트해도 지워지지 않아요.
+3. 끄려면 `/plugin`에서 비활성화하세요.
 
-훅 없이 점검 절차만 쓰고 싶으면 2번을 건너뛰어도 됩니다.
+이 스킬의 원칙대로, 설치 전에 이 저장소의 `hooks/hooks.json`과 `skills/skill-security-vetting/hooks/guard.py`를 먼저 읽어 보시길 권해요.
+
+### 방법 B — 스킬 폴더에 직접 넣기
+임시 폴더에 받아 내용을 확인한 뒤 `skills/skill-security-vetting/` 폴더를 `~/.claude/skills/`로 복사하고, 훅은 `references/setup-and-hooks.md`의 "방법 B" 절대로 `~/.claude/settings.json`에 직접 등록해요. (이 스킬의 감시 훅은 스킬 폴더에 바로 `git clone`하는 것을 막기 때문에, 업데이트할 때도 같은 방식으로 합니다)
+```bash
+git clone https://github.com/sunny1234303-cmd/aha-skill-skill-security-vetting.git /tmp/skill-security-vetting
+cp -R /tmp/skill-security-vetting/skills/skill-security-vetting ~/.claude/skills/
+```
+**A와 B를 같이 쓰지 마세요** — 훅이 두 번씩 돌아요. 훅 없이 점검 절차만 쓰고 싶으면 B에서 훅 등록을 건너뛰면 됩니다.
 
 ## 들어 있는 것
 | 파일 | 하는 일 |
 |---|---|
-| `SKILL.md` | 원칙과 6단계 순서(출처 → 격리 다운로드 → 정적 스캔 → 직접 읽기 → 보고 → 승인 후 설치), 단계마다 읽을 파일 안내 — 스킬이 불릴 때 이것만 먼저 읽혀 토큰을 아껴요 |
-| `references/` | 단계별 상세 절차(1~3단계 · 4단계 직접 읽기와 판정 · 5~6단계 보고와 설치 · 처음 설치와 훅·한계) — 해당 단계에서만 읽어요 |
-| `scripts/save_verdicts.py` | 판정 기록 — 최종판정을 항목 판정으로 검산하고, 기록 속 키·토큰은 가려서 저장 |
-| `scripts/scan.py` | 정적 스캔 — 원격 즉시 실행, 유출 경로, 지속성, 프롬프트 인젝션, 숨은 유니코드, 자동 실행 파일, 의존성 등 |
-| `scripts/install_verified.py` | 점검 때 기록한 파일 해시와 같은 사본만 설치(덮어쓰기 안 함, 실행 권한 제거) |
-| `hooks/guard.py` | 요청 단계 안내(UserPromptSubmit: 외부 링크+설치 요청이면 점검부터)·실시간 감시(PreToolUse)·점검 모드(`vet-start`·`vet-end`)·세션 시작 무결성 검사(SessionStart)·`baseline-init`·`accept`·`status` |
-| `installed-log.md` | 설치 기록(빈 양식) |
+| `.claude-plugin/plugin.json` · `marketplace.json` | 플러그인 정보와 마켓플레이스(이 저장소 하나가 마켓플레이스이자 플러그인) |
+| `hooks/hooks.json` | 플러그인으로 설치할 때 등록되는 훅 3개(UserPromptSubmit·PreToolUse·SessionStart) |
+| `skills/skill-security-vetting/SKILL.md` | 원칙과 6단계 순서(출처 → 격리 다운로드 → 정적 스캔 → 직접 읽기 → 보고 → 승인 후 설치), 단계마다 읽을 파일 안내 — 스킬이 불릴 때 이것만 먼저 읽혀 토큰을 아껴요 |
+| `…/references/` | 단계별 상세 절차(1~3단계 · 4단계 직접 읽기와 판정 · 5~6단계 보고와 설치 · 처음 설치와 훅·한계) — 해당 단계에서만 읽어요 |
+| `…/scripts/scan.py` | 정적 스캔 — 원격 즉시 실행, 유출 경로, 지속성, 프롬프트 인젝션, 숨은 유니코드, 자동 실행 파일, 의존성 등 |
+| `…/scripts/save_verdicts.py` | 판정 기록 — 최종판정을 항목 판정으로 검산하고, 기록 속 키·토큰은 가려서 저장 |
+| `…/scripts/install_verified.py` | 점검 때 기록한 파일 해시와 같은 사본만 설치(덮어쓰기 안 함, 실행 권한 제거) |
+| `…/hooks/guard.py` | 요청 단계 안내·실시간 감시·점검 모드(`vet-start`·`vet-end`)·세션 시작 무결성 검사·`baseline-init`·`accept`·`status`·`where`(기록 위치 확인) |
+| `…/installed-log.md` | 설치 기록(빈 양식, 방법 B용 — 플러그인은 기록 폴더에 따로 생겨요) |
 
-`state/` 폴더(기준선·대기 결과·감시 기록)는 각자 컴퓨터에서 처음 실행할 때 새로 생기는 개인 기록이라 저장소에 넣지 않습니다.
+기록 폴더(기준선·대기 결과·감시 기록)는 각자 컴퓨터에서 처음 실행할 때 새로 생기는 개인 기록이라 저장소에 넣지 않습니다.
 
 ## 알아 둘 한계
 - 정적 점검이라 실행해야만 드러나는 동작은 못 볼 수 있어요. 그래서 4단계에서 Claude가 파일을 직접 끝까지 읽습니다.

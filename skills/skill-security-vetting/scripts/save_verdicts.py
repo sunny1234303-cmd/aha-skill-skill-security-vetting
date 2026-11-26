@@ -23,8 +23,17 @@ import re
 import sys
 import time
 
-SK = os.path.join(os.path.expanduser("~"), ".claude", "skills", "skill-security-vetting")
-VERDICTS = os.path.join(SK, "state", "verdicts")
+SK = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+def state_dir(sk):
+    """기록 폴더: ~/.claude/skills/ 에 직접 설치했으면 스킬 안 state/, 플러그인 등 다른 위치면 업데이트돼도 남는 ~/.claude/skill-security-vetting-state/"""
+    home = os.path.expanduser("~")
+    if os.path.realpath(sk) == os.path.realpath(os.path.join(home, ".claude", "skills", "skill-security-vetting")):
+        return os.path.join(sk, "state")
+    return os.path.join(home, ".claude", "skill-security-vetting-state")
+
+
+VERDICTS = os.path.join(state_dir(SK), "verdicts")
 OK_JUDGE = {"확인됨", "확인 필요", "오탐"}
 
 # 기록에 코드 줄을 남길 때 키·토큰 값은 가린다 (점검 대상에 진짜 키가 들어 있어도 판정 기록에 복사되지 않게)

@@ -55,7 +55,11 @@ def main():
         os.chmod(d, 0o644)
     print(f"설치 완료: {dest} (파일 {len(files)}개, 해시 일치, 실행권한 제거)")
     # 점검 모드 끄기: 이 사본을 받은 vet-… 폴더의 점검 모드 상태 파일 삭제
-    vs = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "state", "vet-mode")
+    sk = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    home = os.path.expanduser("~")
+    st = os.path.join(sk, "state") if os.path.realpath(sk) == os.path.realpath(os.path.join(home, ".claude", "skills", "skill-security-vetting")) \
+        else os.path.join(home, ".claude", "skill-security-vetting-state")
+    vs = os.path.join(st, "vet-mode")
     if os.path.isdir(vs):
         for fn in os.listdir(vs):
             fp = os.path.join(vs, fn)

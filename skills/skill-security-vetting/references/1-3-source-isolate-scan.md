@@ -1,6 +1,6 @@
 # 1~3단계 — 출처 확인 · 격리 다운로드 · 정적 스캔
 
-`SK=~/.claude/skills/skill-security-vetting` · 원칙과 순서는 `SKILL.md`. 이 파일은 해당 단계에서만 읽는다.
+`<SK>` = 이 스킬 폴더의 실제 경로(`SKILL.md` 첫머리 참고, 변수로 쓰지 말 것) · 원칙과 순서는 `SKILL.md`. 이 파일은 해당 단계에서만 읽는다.
 
 ## 1단계 — 출처 신뢰도 (받기 전에, `gh api`로)
 
@@ -37,12 +37,12 @@ curl -s "https://api.securityscorecards.dev/projects/github.com/OWNER/REPO" | py
 
 **점검 모드 (이 단계부터 설치·정리까지)**: 받은 코드가 컴퓨터에 있는 동안 감시 훅이 이 세션을 '허용 목록' 방식으로 바꾼다. 출처 조회(`gh api`·`gh search`), 아래 형태의 `git clone`·`git -C … log/show/diff`, OSV·Scorecard·GitHub 조회용 `curl`, 이 스킬의 `scan.py`·`install_verified.py`, 점검 폴더 안 파일 읽기(`cat`·`grep`·`rg`·`ls`·`find`·`head`·`sed -n '1,80p'`·`jq` 등)만 통과하고, 받은 코드 실행(`python`·`node`·`sh`·`npm`·`make`…)·점검 폴더 밖 쓰기·그 밖의 모든 명령은 오토 모드와 상관없이 차단된다. 다른 세션·평소 작업에는 영향이 없고, 2시간이 지나면 저절로 꺼진다.
 - 점검 모드에서는 **셸 변수(`$V`·`$SK`)와 `$(…)`를 쓸 수 없다** → 경로를 그대로 적는다(`~`는 됨). 아래 `<V>`는 mktemp가 출력한 실제 경로.
-- 끄기: 설치(6단계)가 성공하면 자동으로 꺼진다. 설치하지 않기로 하면 `python3 -I ~/.claude/skills/skill-security-vetting/hooks/guard.py vet-end <V> --discard`(받은 코드 삭제, 승인창 없음). 코드를 남긴 채 끄는 `vet-end <V>`는 승인창이 뜬다(속은 Claude가 몰래 빠져나가는 것 방지).
+- 끄기: 설치(6단계)가 성공하면 자동으로 꺼진다. 설치하지 않기로 하면 `python3 -I <SK>/hooks/guard.py vet-end <V> --discard`(받은 코드 삭제, 승인창 없음). 코드를 남긴 채 끄는 `vet-end <V>`는 승인창이 뜬다(속은 Claude가 몰래 빠져나가는 것 방지).
 - 점검 모드 중에는 위키 로그·메모리 등 점검 폴더 밖 파일 쓰기도 막히므로 기록은 점검이 끝난 뒤에 한다.
 
 ```bash
 mktemp -d "${TMPDIR:-/tmp}/vet-REPO-XXXXXX"        # ① 출력된 경로를 <V>로 기억 (세션 스크래치 폴더가 있으면 그 아래 vet-… 로 만들어도 됨)
-python3 -I ~/.claude/skills/skill-security-vetting/hooks/guard.py vet-start <V>   # ② 점검 모드 켜기(clone만 해도 자동으로 켜짐)
+python3 -I <SK>/hooks/guard.py vet-start <V>   # ② 점검 모드 켜기(clone만 해도 자동으로 켜짐)
 GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null -c protocol.file.allow=never -c core.symlinks=false \
   clone --no-recurse-submodules --depth 100 https://github.com/OWNER/REPO.git <V>/src
 git -C <V>/src rev-parse HEAD                     # ← SHA 기록
@@ -62,10 +62,10 @@ gh api "repos/PARENT_OWNER/PARENT_REPO/compare/PARENT_BRANCH...OWNER:REPO:BRANCH
 ## 3단계 — 정적 스캔 (스크립트)
 
 ```bash
-python3 -I ~/.claude/skills/skill-security-vetting/scripts/scan.py <V>/src <V>/report.md <V>/scan.json
+python3 -I <SK>/scripts/scan.py <V>/src <V>/report.md <V>/scan.json
 # 같은 저장소를 전에 점검한 기록이 있으면(업데이트·재점검) 이전 판정을 붙여서:
-ls ~/.claude/skills/skill-security-vetting/state/verdicts/
-python3 -I ~/.claude/skills/skill-security-vetting/scripts/scan.py <V>/src <V>/report.md <V>/scan.json --prior ~/.claude/skills/skill-security-vetting/state/verdicts/OWNER__REPO.json
+ls <기록 폴더>/verdicts/
+python3 -I <SK>/scripts/scan.py <V>/src <V>/report.md <V>/scan.json --prior <기록 폴더>/verdicts/OWNER__REPO.json
 ```
 - `--prior`를 주면 리포트에 "이전 판정" 열과 **새 항목 수**가 붙는다. 같은 항목(파일·분류·설명·내용이 같음, 줄 번호는 무시)은 이전 판정을 참고하되 **숨기지 않는다**. 새 항목과 '위험' 항목은 이전 판정과 상관없이 4단계에서 다시 읽는다.
 - 리포트 끝의 **권한 지도**(허용 도구·실행 위치·코드 속 접속 주소·환경변수·언급된 경로·파일 쓰기 코드)는 자동 추출한 *출발점*이다. 4단계에서 직접 읽어 확정한다.

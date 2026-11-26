@@ -8,6 +8,7 @@ skill-security-vetting 자동 감시 훅.
   guard.py baseline-init  현재 상태를 기준선으로 저장(처음 1회, 사용자 승인 후)
   guard.py accept <키|all> 변경을 확인·승인한 뒤 기준선 갱신 (Claude가 실행하면 항상 승인창이 뜸)
   guard.py status         기준선과 현재 차이만 출력
+  guard.py where          스킬·기록 폴더 위치 출력(직접 설치/플러그인)
   guard.py pause                     이 세션만 보안 스킬 끄기(세션 시작 질문에서 '끄기'를 골랐을 때, 시작 10분 안)
   guard.py vet-start <폴더>          점검 모드 켜기(이 세션만, 훅이 켬. 임시 폴더의 vet-… 폴더)
   guard.py vet-end <폴더> [--discard] 점검 모드 끄기 (--discard: 받은 코드 삭제, 승인 없음 / 아니면 승인창)
@@ -24,8 +25,19 @@ import time
 
 HOME = os.path.expanduser("~")
 CL = os.path.join(HOME, ".claude")
-SK = os.path.join(CL, "skills", "skill-security-vetting")
-STATE = os.path.join(SK, "state")
+SK = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))  # 이 스킬 폴더(직접 설치·플러그인 모두 skills/skill-security-vetting)
+
+def state_dir(sk):
+    """기록 폴더: ~/.claude/skills/ 에 직접 설치했으면 스킬 안 state/, 플러그인 등 다른 위치면 업데이트돼도 남는 ~/.claude/skill-security-vetting-state/"""
+    home = os.path.expanduser("~")
+    if os.path.realpath(sk) == os.path.realpath(os.path.join(home, ".claude", "skills", "skill-security-vetting")):
+        return os.path.join(sk, "state")
+    return os.path.join(home, ".claude", "skill-security-vetting-state")
+
+
+STATE = state_dir(SK)
+SKILL_MODE = STATE == os.path.join(SK, "state")
+GUARD = "python3 -I " + os.path.join(SK, "hooks", "guard.py").replace(HOME, "~", 1)
 BASELINE = os.path.join(STATE, "baseline.json")
 PENDING = os.path.join(STATE, "pending")
 SCAN = os.path.join(SK, "scripts", "scan.py")
@@ -33,7 +45,8 @@ SAVE = os.path.join(SK, "scripts", "save_verdicts.py")
 VERDICTS = os.path.join(STATE, "verdicts")
 LOG = os.path.join(STATE, "guard-log.txt")
 IGNORE_NAMES = {".git", "__pycache__", ".DS_Store"}
-IGNORE_FILES = {os.path.join(os.path.expanduser("~"), ".claude", "skills", "skill-security-vetting", "installed-log.md")}
+INSTALLED_LOG = os.path.join(SK, "installed-log.md") if SKILL_MODE else os.path.join(STATE, "installed-log.md")
+IGNORE_FILES = {INSTALLED_LOG}
 
 # ------------------------------------------------------------------ 공통
 
@@ -79,7 +92,6 @@ INSTALL_BLOCK = re.compile(
     r"\b(npx|bunx|pnpm\s+dlx)\s+(-y\s+|--yes\s+)?skills?(@\S+)?\s+(add|install|i)\b|"
     r"\b(npx|bunx|uvx|pipx)\s+(-y\s+|--yes\s+|run\s+)?[^\s]*mcp[^\s]*"
 )
-INSTALLED_LOG = os.path.join(SK, "installed-log.md")
 
 
 def vetted_sources():
@@ -199,7 +211,7 @@ DENY_DESCS = {
 BASELINE_CHANGE = re.compile(r"skill-security-vetting/hooks/guard\.py\s+(accept|baseline-init)")
 
 EXEMPT_WRITE = {
-    os.path.join(SK, "installed-log.md"),
+    INSTALLED_LOG,
 }
 
 
@@ -210,7 +222,7 @@ EXEMPT_WRITE = {
 SESS_STATE = os.path.join(STATE, "sessions")
 PAUSE_WINDOW = 10 * 60  # 세션 시작 뒤 이 시간 안에만 '이 세션 끄기' 가능 (나중에 속은 Claude가 몰래 끄는 것 방지)
 ASK_KEEP = ("[스킬 보안 감시] 첫 요청 처리 전에 AskUserQuestion으로 한 번 물으세요: \"이 세션에서 보안 스킬(위험 명령 차단·외부 코드 점검 모드)을 유지할까요?\" "
-            "① 유지 (권장) ② 이 세션만 끄기(다음 세션에 다시 물음). ②면 `python3 -I ~/.claude/skills/skill-security-vetting/hooks/guard.py pause`만 단독 실행(시작 10분 안). "
+            "① 유지 (권장) ② 이 세션만 끄기(다음 세션에 다시 물음). ②면 `" + GUARD + " pause`만 단독 실행(시작 10분 안). "
             "답을 받을 수 없는 환경이면 묻지 말고 유지.")
 
 
@@ -840,7 +852,7 @@ def _pretool(data):
     cmd = ti.get("command") or ""
 
     # 이 스킬 자신의 스크립트 경로(guard.py·scan.py·install_verified.py)를 부르는 것은 스킬 폴더를 '건드리는' 것으로 보지 않음
-    own = re.compile(r"(~|\$HOME|\$\{HOME\}|" + re.escape(HOME) + r")/\.claude/skills/skill-security-vetting/(hooks/guard|scripts/(scan|install_verified|save_verdicts))\.py")
+    own = re.compile(r"(~|\$HOME|\$\{HOME\}|" + re.escape(HOME) + r")/\.claude/(skills|plugins/cache/[^\s'\"]*?/skills)/skill-security-vetting/(hooks/guard|scripts/(scan|install_verified|save_verdicts))\.py")
     touches = bool(PROT_PATH.search(own.sub("<이-스킬-스크립트>", cmd)))
     # 실제로 실행되는 부분만: heredoc 본문·따옴표 안 문자열을 걷어낸 명령
     bare = re.sub(r"<<-?\s*['\"]?(\w+)['\"]?.*?\n.*?\n\1\b", "<<HEREDOC", cmd, flags=re.S)
@@ -860,7 +872,7 @@ def _pretool(data):
     pw = [v for k, v in ptoks if k == "w"]
     pause_cmd = any(w.endswith("guard.py") and pw[i + 1:i + 2] == ["pause"] for i, w in enumerate(pw))
     if pause_cmd and (any(k == "op" for k, _ in ptoks) or pw[0] not in ("python3", "python") or pw[-1] != "pause" or len(pw) > 4):
-        decide("deny", "보안 스킬 끄기는 다른 명령과 섞지 말고 `python3 -I ~/.claude/skills/skill-security-vetting/hooks/guard.py pause` 하나만 실행하세요.")
+        decide("deny", f"보안 스킬 끄기는 다른 명령과 섞지 말고 `{GUARD} pause` 하나만 실행하세요.")
     if pause_cmd:
         if vet:
             decide("deny", "외부 코드 점검 중에는 보안 스킬을 끌 수 없습니다. 점검을 먼저 끝내세요.")
@@ -1126,7 +1138,10 @@ def session():
             ask = ""
     base = load_baseline()
     if base is None:
-        out({"systemMessage": "[스킬 보안 감시] 기준선이 없습니다. 'guard.py baseline-init'으로 처음 1회 등록이 필요합니다."})
+        m0 = (f"[스킬 보안 감시] 기준선이 없습니다(처음 설치). 지금 설치된 스킬·플러그인이 정상인지 확인한 뒤 "
+              f"`{GUARD} baseline-init \"$PWD\"`로 처음 1회 등록하세요. 등록 전에는 변경 감지가 동작하지 않습니다.")
+        out({"systemMessage": m0, "hookSpecificOutput": {"hookEventName": "SessionStart",
+             "additionalContext": m0 + " 사용자에게 알리고, 등록은 사용자가 승인한 뒤에만 실행하세요." + ("\n\n" + ask if ask else "")}})
     cur = snapshot(cwd)
     # 이 폴더의 프로젝트 설정이 기준선에 아직 없으면(처음 여는 프로젝트) 새로 생김으로 보고
     changes = diff(base, cur)
@@ -1242,6 +1257,8 @@ if __name__ == "__main__":
         cmd_baseline_init([os.path.realpath(x) for x in a[1:]])
     elif a[0] == "accept":
         cmd_accept(a[1:], os.getcwd())
+    elif a[0] == "where":
+        print(f"스킬 폴더: {SK.replace(HOME, '~', 1)}\n기록 폴더: {STATE.replace(HOME, '~', 1)}\n설치 기록: {INSTALLED_LOG.replace(HOME, '~', 1)}\n방식: {'직접 설치(~/.claude/skills)' if SKILL_MODE else '플러그인 등 다른 위치'}")
     elif a[0] == "status":
         cmd_status(os.getcwd())
     elif a[0] == "pause":

@@ -17,7 +17,7 @@ description: |
 4. **판단은 사람이.** 결과 보고 → 사용자 승인 → 설치. 위험 항목이 하나라도 있으면 기본 권고는 "설치 안 함".
 5. 유료 도구·API는 쓰지 않는다. 외부로 보내는 건 공개 저장소 이름과 공개 패키지 이름뿐.
 
-`SK=~/.claude/skills/skill-security-vetting`
+**`<SK>` = 이 스킬 폴더의 실제 경로.** 직접 설치면 `~/.claude/skills/skill-security-vetting`, 플러그인으로 설치했으면 스킬을 불렀을 때 표시되는 Base directory(…`/skills/skill-security-vetting`). 명령에는 `<SK>`를 그 경로로 바꿔 그대로 적는다 — `$SK` 같은 변수를 쓰면 점검 모드가 막는다. 기록 폴더·설치 기록 위치는 `python3 -I <SK>/hooks/guard.py where`로 확인(직접 설치면 `<SK>/state`, 플러그인이면 업데이트돼도 남는 `~/.claude/skill-security-vetting-state`).
 
 ---
 
@@ -30,14 +30,14 @@ description: |
 | 5~6 | 고정 형식 보고(권한 지도 먼저) → `review.json` + `save_verdicts.py`(최종판정 코드 검산) → 승인 후 `install_verified.py` 설치 또는 `vet-end --discard` | `references/5-6-report-install.md` |
 | 훅 | 처음 설치(1회), 감시 훅이 막는 것·기록만 하는 것, 알려진 한계 — 사용자가 훅을 묻거나 고칠 때만 | `references/setup-and-hooks.md` |
 
-- **세션 시작 '[스킬 보안 감시] 기준선과 다른 항목' 알림**: 목록을 사용자에게 먼저 보여 주고 → `references/4-read.md` 기준으로 바뀐 파일을 직접 읽고 → 승인받으면 `python3 -I $SK/hooks/guard.py accept <키>`(승인창). 확인 전에는 그 스킬·플러그인을 쓰지 않는다.
+- **세션 시작 '[스킬 보안 감시] 기준선과 다른 항목' 알림**: 목록을 사용자에게 먼저 보여 주고 → `references/4-read.md` 기준으로 바뀐 파일을 직접 읽고 → 승인받으면 `python3 -I <SK>/hooks/guard.py accept <키>`(승인창). 확인 전에는 그 스킬·플러그인을 쓰지 않는다.
 - **요청 단계 알림**(UserPromptSubmit 훅): 메시지에 외부 링크와 설치 요청이 같이 있으면 훅이 "이 스킬 절차로 먼저 점검"을 지시한다. 그 경우 1단계부터 시작한다.
 
 ## 세션 시작 질문 — "보안 스킬을 유지할까요?" (오토 모드여도 매 세션 1번)
 
 감시 훅을 등록했으면 새 세션(/clear 포함, 같은 세션의 compact·resume 제외)마다 SessionStart 훅이 Claude에게 질문을 지시한다. Claude는 사용자의 첫 요청을 처리하기 전에 `AskUserQuestion`으로 묻는다.
 - **유지 (권장)**: 그대로 진행. 위험 명령 실시간 차단·외부 코드 점검 모드가 이 세션에서 작동한다.
-- **이 세션만 끄기**: Claude가 바로 `python3 -I ~/.claude/skills/skill-security-vetting/hooks/guard.py pause`를 **단독으로** 실행 → 이 세션 동안 PreToolUse 훅이 아무것도 막지 않는다. 다음 세션에서 다시 묻는다. 세션 시작 변경 검사(SessionStart)는 그대로.
+- **이 세션만 끄기**: Claude가 바로 `python3 -I <SK>/hooks/guard.py pause`를 **단독으로** 실행 → 이 세션 동안 PreToolUse 훅이 아무것도 막지 않는다. 다음 세션에서 다시 묻는다. 세션 시작 변경 검사(SessionStart)는 그대로.
 - 끄기는 **세션 시작 10분 안·점검 모드가 아닐 때·다른 명령과 섞지 않을 때만** 된다(나중에 받은 파일 속 지시에 속은 Claude가 몰래 끄는 것 방지). 그 뒤에 끄고 싶으면 /clear 후 새 세션 질문에서 고른다.
 - 답을 받을 수 없는 환경(백그라운드 실행 등)이면 묻지 않고 유지한다.
 

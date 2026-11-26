@@ -1,0 +1,26 @@
+{
+  "name": "skill-security-vetting",
+  "version": "1.0.0",
+  "description": "외부 Claude 스킬·플러그인·MCP 서버를 설치하기 전에 실행 없이 읽기 전용으로 점검하고(출처·자동 실행·유출·지속성·프롬프트 인젝션·의존성), 권한 지도와 위험/주의/통과를 보고한 뒤 승인한 그 사본만 설치. 훅 3개가 설치 요청·위험 명령·세션 시작 변경을 감시.",
+  "author": {
+    "name": "Aha Moment",
+    "url": "https://ahamoment-platform.vercel.app"
+  },
+  "homepage": "https://github.com/sunny1234303-cmd/aha-skill-skill-security-vetting",
+  "repository": "https://github.com/sunny1234303-cmd/aha-skill-skill-security-vetting",
+  "keywords": [
+    "security",
+    "skills",
+    "plugins",
+    "mcp",
+    "supply-chain",
+    "hooks"
+  ],
+  "network": {
+    "hosts": [
+      "api.github.com",
+      "github.com",
+      "api.osv.dev"
+    ]
+  }
+}

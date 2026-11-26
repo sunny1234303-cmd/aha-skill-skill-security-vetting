@@ -1,6 +1,6 @@
 # 4단계 — 직접 읽기와 판정
 
-`SK=~/.claude/skills/skill-security-vetting` · 원칙과 순서는 `SKILL.md`. 이 파일은 해당 단계에서만 읽는다.
+`<SK>` = 이 스킬 폴더의 실제 경로(`SKILL.md` 첫머리 참고, 변수로 쓰지 말 것) · 원칙과 순서는 `SKILL.md`. 이 파일은 해당 단계에서만 읽는다.
 
 ## 4단계 — 직접 읽기 (Claude가 반드시)
 
