@@ -71,6 +71,74 @@ INSTALL_CMD = re.compile(
     r"\b(npx|bunx|uvx|pipx)\s+(-y\s+|run\s+)?[^\s]*mcp[^\s]*"
 )
 
+# 설치 명령 중 '받아서 바로 설치·실행'하는 것 — 점검 기록이 있는 출처만 통과 (목록 보기·삭제는 해당 없음)
+INSTALL_BLOCK = re.compile(
+    r"\bclaude\s+plugins?\s+(install|add|update|i)\b|\bclaude\s+plugins?\s+marketplace\s+(add|update)\b|"
+    r"\bclaude\s+mcp\s+add(-json|-from-claude-desktop)?\b|"
+    r"\b(npx|bunx|pnpm\s+dlx)\s+(-y\s+|--yes\s+)?skills?(@\S+)?\s+(add|install|i)\b|"
+    r"\b(npx|bunx|uvx|pipx)\s+(-y\s+|--yes\s+|run\s+)?[^\s]*mcp[^\s]*"
+)
+INSTALLED_LOG = os.path.join(SK, "installed-log.md")
+
+
+def vetted_sources():
+    """점검 기록이 있는 출처: state/verdicts(save_verdicts.py가 씀, 🔴 제외)의 저장소 + installed-log.md의 저장소·버전 고정 패키지."""
+    repos, pinned = set(), set()
+    try:
+        for fn in os.listdir(VERDICTS):
+            if not fn.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(VERDICTS, fn), encoding="utf-8") as f:
+                    d = json.load(f)
+                rec = (d.get("기록") or [{}])[0]
+                if d.get("저장소") and rec.get("최종판정") != "🔴":
+                    repos.add(d["저장소"].lower())
+            except Exception:
+                continue
+    except FileNotFoundError:
+        pass
+    try:
+        with open(INSTALLED_LOG, encoding="utf-8") as f:
+            for line in f:
+                cols = [c.strip() for c in line.strip().strip("|").split("|")]
+                if len(cols) < 6 or not re.match(r"\d{4}-\d{2}-\d{2}$", cols[0]) or "🔴" in cols[3]:
+                    continue
+                if re.fullmatch(r"[\w.-]+/[\w.-]+", cols[1]):
+                    repos.add(cols[1].lower())
+                for p in re.findall(r"(?<![\w@/.-])((?:@[\w.-]+/)?[\w.-]+@\d[\w.+-]*)", cols[5]):
+                    pinned.add(p.lower())
+    except FileNotFoundError:
+        pass
+    return repos, pinned
+
+
+def _norm_src(t):
+    t = t.lower().strip().rstrip("/")
+    t = re.sub(r"^(git\+)?(https?://|ssh://git@|git@)(www\.)?github\.com[/:]", "", t)
+    t = re.sub(r"^github:", "", t)
+    t = re.sub(r"\.git$", "", t)
+    return t
+
+
+def install_vetted(cmd):
+    """설치 명령의 출처(owner/repo 또는 버전 고정 패키지)에 점검 기록이 있으면 True."""
+    try:
+        words = [v for k, v in tokenize(cmd) if k == "w"]
+    except ValueError:
+        words = cmd.split()
+    repos, pinned = vetted_sources()
+    for w in words:
+        n = _norm_src(w)
+        base = re.split(r"[#@]", n, maxsplit=1)[0] if not n.startswith("@") else n
+        if n in pinned:
+            return True
+        m = re.match(r"([\w.-]+/[\w.-]+)", base)
+        if m and m.group(1) in repos:
+            return True
+    return False
+
+
 RUNTIME = [
     (r"(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?((ba|z|da)?sh|python3?|node|perl|ruby)\b|(ba|z)?sh\s+<\(\s*(curl|wget)", "다운로드한 코드를 바로 실행"),
     (r"(~|\$HOME|" + re.escape(HOME) + r")/\.ssh\b|\bid_(rsa|ed25519|ecdsa)\b", "SSH 키 폴더 접근"),
@@ -841,6 +909,11 @@ def _pretool(data):
             hit = rx.search(nohd)
         if hit:
             decide("deny", f"위험한 명령이라 막았습니다: {desc}")
+    # 2-0) 설치 명령(plugin install·mcp add·npx skills add·npx …mcp): 점검 기록이 있는 출처만 통과
+    if INSTALL_BLOCK.search(bare) and not install_vetted(cmd):
+        decide("deny", "점검 기록이 없는 출처의 스킬·플러그인·MCP 설치 명령이라 막았습니다. "
+                       "skill-security-vetting 절차(격리 폴더에 받기 → 점검 → install_verified.py)로 먼저 점검하세요. "
+                       "점검을 마친 출처(state/verdicts·installed-log.md에 기록된 저장소나 버전 고정 패키지)는 그대로 통과합니다.")
     # 2-1) 점검 모드: 허용 목록에 있는 명령만 (오토 모드와 상관없이)
     if vet:
         try:
